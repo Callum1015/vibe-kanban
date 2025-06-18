@@ -27,7 +27,7 @@ impl Executor for ClaudeExecutor {
 
         let prompt = format!(
             "Task title: {}
-            Task description:{}",
+            Task description: {}",
             task.title,
             task.description
                 .as_deref()
