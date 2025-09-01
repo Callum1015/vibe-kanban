@@ -8,7 +8,7 @@ use ts_rs::TS;
 use utils::{msg_store::MsgStore, shell::get_shell_command};
 
 use crate::{
-    command::CommandBuilder,
+    command::{CmdOverrides, CommandBuilder, apply_overrides},
     executors::{
         ExecutorError, StandardCodingAgentExecutor,
         claude::{ClaudeLogProcessor, HistoryStrategy},
@@ -19,8 +19,23 @@ use crate::{
 /// An executor that uses Amp to process tasks
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, TS)]
 pub struct Amp {
-    pub command: CommandBuilder,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub append_prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dangerously_allow_all: Option<bool>,
+    #[serde(flatten)]
+    pub cmd: CmdOverrides,
+}
+
+impl Amp {
+    fn build_command_builder(&self) -> CommandBuilder {
+        let mut builder = CommandBuilder::new("npx -y @sourcegraph/amp@latest")
+            .params(["--execute", "--stream-json"]);
+        if self.dangerously_allow_all.unwrap_or(false) {
+            builder = builder.params(["--dangerously-allow-all"]);
+        }
+        apply_overrides(builder, &self.cmd)
+    }
 }
 
 #[async_trait]
@@ -31,7 +46,8 @@ impl StandardCodingAgentExecutor for Amp {
         prompt: &str,
     ) -> Result<AsyncGroupChild, ExecutorError> {
         let (shell_cmd, shell_arg) = get_shell_command();
-        let amp_command = self.command.build_initial();
+        let amp_command = self.build_command_builder().build_initial();
+
         let combined_prompt = utils::text::combine_prompt(&self.append_prompt, prompt);
 
         let mut command = Command::new(shell_cmd);
@@ -63,7 +79,7 @@ impl StandardCodingAgentExecutor for Amp {
     ) -> Result<AsyncGroupChild, ExecutorError> {
         // Use shell command for cross-platform compatibility
         let (shell_cmd, shell_arg) = get_shell_command();
-        let amp_command = self.command.build_follow_up(&[
+        let amp_command = self.build_command_builder().build_follow_up(&[
             "threads".to_string(),
             "continue".to_string(),
             session_id.to_string(),
@@ -105,5 +121,10 @@ impl StandardCodingAgentExecutor for Amp {
 
         // Process stderr logs using the standard stderr processor
         normalize_stderr_logs(msg_store, entry_index_provider);
+    }
+
+    // MCP configuration methods
+    fn default_mcp_config_path(&self) -> Option<std::path::PathBuf> {
+        dirs::config_dir().map(|config| config.join("amp").join("settings.json"))
     }
 }
